@@ -26,7 +26,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .config import Settings, get_settings, oidc_config
+from .config import Settings, get_settings, google_allowed_email, oidc_config
 
 if TYPE_CHECKING:
     from fastmcp.server.auth.oidc_proxy import OIDCProxy
@@ -41,6 +41,18 @@ def _build_mcp_auth() -> "OIDCProxy | None":
     if cfg is None:
         return None
     from fastmcp.server.auth.oidc_proxy import OIDCProxy
+
+    email = google_allowed_email()
+    if email is not None:
+        from .google_allowlist import AllowedGoogleAccount
+
+        return OIDCProxy(
+            config_url=cfg.config_url,
+            client_id=cfg.client_id,
+            client_secret=cfg.client_secret,
+            base_url=cfg.public_url,
+            token_verifier=AllowedGoogleAccount(cfg.client_id, email),
+        )
 
     return OIDCProxy(
         config_url=cfg.config_url,

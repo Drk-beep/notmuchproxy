@@ -82,6 +82,13 @@ confidential client and redirect URI `$NOTMUCHPROXY_PUBLIC_URL/auth/callback`,
 scopes `openid profile email`. Who may authorize is controlled by your IdP's
 own policies (in authentik, bind the application to users/groups).
 
+For Google sign-in restricted to one account, use Google's discovery URL
+`https://accounts.google.com/.well-known/openid-configuration` and set
+`NOTMUCHPROXY_GOOGLE_ALLOWED_EMAIL` to the allowed email address. The server
+validates the upstream Google token, its client audience, the verified-email
+claim, and the account address. Keep the address and OAuth credentials in the
+deployment environment rather than in source control.
+
 ¹ optional if the host has a notmuch config that already points at the database.
 
 ## Running in production

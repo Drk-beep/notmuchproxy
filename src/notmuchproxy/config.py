@@ -74,9 +74,27 @@ def oidc_config() -> OidcConfig | None:
     return OidcConfig(**values)
 
 
+def google_allowed_email() -> str | None:
+    """Enable the Google-specific verifier only with explicit OIDC configuration."""
+    value = os.environ.get("NOTMUCHPROXY_GOOGLE_ALLOWED_EMAIL")
+    if value is None:
+        return None
+    email = value.strip()
+    if not email or "@" not in email:
+        raise RuntimeError("NOTMUCHPROXY_GOOGLE_ALLOWED_EMAIL must be a valid email address")
+    cfg = oidc_config()
+    if (
+        cfg is None
+        or cfg.config_url != "https://accounts.google.com/.well-known/openid-configuration"
+    ):
+        raise RuntimeError("Google allowlist requires the Google OIDC discovery URL")
+    return email
+
+
 def check_auth_config() -> None:
     """Exactly one auth mechanism must be configured; called at startup."""
     oidc = oidc_config()  # raises if partially configured
+    google_allowed_email()
     api_key = os.environ.get("NOTMUCHPROXY_API_KEY", "")
     if oidc and api_key:
         raise RuntimeError(
