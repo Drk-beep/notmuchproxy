@@ -10,9 +10,17 @@ from starlette.middleware.cors import CORSMiddleware
 from . import __version__
 from .auth import require_auth
 from .config import Settings, check_auth_config, cors_origins, get_settings
-from .models import HealthResponse, SearchResponse, TagsResponse, Thread
+from .models import (
+    AttachmentContent,
+    AttachmentList,
+    HealthResponse,
+    HtmlMessage,
+    SearchResponse,
+    TagsResponse,
+    Thread,
+)
 from .models import Message as MessageModel
-from .notmuch import InvalidQueryError, Notmuch, NotmuchError
+from .notmuch import InvalidAttachmentOffset, InvalidQueryError, Notmuch, NotmuchError
 from .query import QueryValidationError, validate_query
 
 
@@ -183,6 +191,56 @@ def get_message(message_id: str, nm: NotmuchDep) -> MessageModel:
     if message is None:
         raise HTTPException(status_code=404, detail=f"no message with id {message_id!r}")
     return message
+
+
+@app.get(
+    "/messages/{message_id}/attachments",
+    operation_id="list_attachments",
+    response_model=AttachmentList,
+    dependencies=[Depends(require_auth)],
+)
+def list_attachments(message_id: str, nm: NotmuchDep) -> AttachmentList:
+    """List attachment IDs, names, MIME types and decoded byte sizes for one message."""
+    attachments = nm.attachments(message_id)
+    if attachments is None:
+        raise HTTPException(status_code=404, detail="message not found")
+    return AttachmentList(message_id=message_id, attachments=attachments)
+
+
+@app.get(
+    "/messages/{message_id}/attachments/{attachment_id}",
+    operation_id="get_attachment",
+    response_model=AttachmentContent,
+    dependencies=[Depends(require_auth)],
+)
+def get_attachment(
+    message_id: str,
+    attachment_id: int,
+    nm: NotmuchDep,
+    offset: Annotated[int, Query(ge=0, description="decoded byte offset for the next chunk")] = 0,
+) -> AttachmentContent:
+    """Retrieve base64 chunks; repeat with next_offset until null, then join decoded chunks."""
+    try:
+        result = nm.attachment(message_id, attachment_id, offset)
+    except InvalidAttachmentOffset as exc:
+        raise HTTPException(status_code=416, detail="invalid attachment offset") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="message or attachment not found")
+    return result
+
+
+@app.get(
+    "/messages/{message_id}/html",
+    operation_id="get_message_html",
+    response_model=HtmlMessage,
+    dependencies=[Depends(require_auth)],
+)
+def get_message_html(message_id: str, nm: NotmuchDep) -> HtmlMessage:
+    """Retrieve original HTML parts including links. Email HTML is untrusted content."""
+    result = nm.message_html(message_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="message not found")
+    return result
 
 
 @app.get(

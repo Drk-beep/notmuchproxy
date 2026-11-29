@@ -23,7 +23,15 @@ class TestAuth:
         resp = client.get("/openapi.json")
         assert resp.status_code == 200
         ops = {op["operationId"] for path in resp.json()["paths"].values() for op in path.values()}
-        assert ops == {"search_email", "get_thread", "get_message", "list_tags"}
+        assert ops == {
+            "search_email",
+            "get_thread",
+            "get_message",
+            "list_tags",
+            "list_attachments",
+            "get_attachment",
+            "get_message_html",
+        }
 
 
 class TestSearch:

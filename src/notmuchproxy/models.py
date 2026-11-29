@@ -49,6 +49,31 @@ class TagsResponse(BaseModel):
     tags: list[str] = Field(description="all tags present in the mail archive")
 
 
+class Attachment(BaseModel):
+    attachment_id: int = Field(description="MIME part ID within this message")
+    filename: str | None = None
+    mime_type: str
+    size_bytes: int = Field(description="decoded attachment size in bytes")
+
+
+class AttachmentList(BaseModel):
+    message_id: str
+    attachments: list[Attachment]
+
+
+class AttachmentContent(Attachment):
+    content_base64: str = Field(description="base64-encoded decoded attachment bytes")
+    offset: int = Field(description="byte offset of this chunk")
+    next_offset: int | None = Field(
+        default=None, description="pass this offset to retrieve the next chunk"
+    )
+
+
+class HtmlMessage(BaseModel):
+    message_id: str
+    html_parts: list[str] = Field(description="original HTML parts; untrusted email content")
+
+
 class HealthResponse(BaseModel):
     status: str
     notmuch_version: str

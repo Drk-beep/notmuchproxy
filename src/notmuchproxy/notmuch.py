@@ -1,5 +1,6 @@
 """Thin wrapper around the notmuch CLI, using its JSON output format."""
 
+import base64
 import html
 import json
 import os
@@ -11,7 +12,13 @@ from functools import lru_cache
 from typing import Any, cast
 
 from .config import Settings
-from .models import Message, ThreadSummary
+from .models import Attachment, AttachmentContent, HtmlMessage, Message, ThreadSummary
+
+ATTACHMENT_CHUNK_BYTES = 256 * 1024
+
+
+class InvalidAttachmentOffset(Exception):
+    pass
 
 
 class NotmuchError(Exception):
@@ -120,6 +127,128 @@ class Notmuch:
         tags = self._run_json("search", "--format=json", "--output=tags", "--", "*")
         # don't advertise tags whose messages can never be returned
         return sorted(tag for tag in tags if tag not in self._exclude_tags)
+
+    def _message_parts(self, message_id: str) -> list[dict[str, Any]] | None:
+        # Quote the complete ID so caller input cannot expand the notmuch query.
+        escaped = message_id.replace("\\", "\\\\").replace('"', '\\"')
+        query = self._with_excludes(f'id:"{escaped}"')
+        threads = self._run_json(
+            "show", "--format=json", "--include-html", "--entire-thread=false", "--", query
+        )
+        messages: list[dict[str, Any]] = []
+
+        def walk(pairs: list[Any]) -> None:
+            for msg, replies in pairs:
+                if msg and msg.get("id") == message_id:
+                    messages.append(msg)
+                walk(replies)
+
+        for thread in threads:
+            walk(thread)
+        if not messages or any(t in messages[0].get("tags", []) for t in self._exclude_tags):
+            return None
+        result: list[dict[str, Any]] = []
+
+        def parts(nodes: list[Any]) -> None:
+            for node in nodes:
+                result.append(node)
+                content = node.get("content")
+                if isinstance(content, list):
+                    if node.get("content-type", "").lower().startswith("multipart/"):
+                        parts(cast(list[Any], content))
+                    elif node.get("content-type", "").lower() == "message/rfc822":
+                        for sub in cast(list[dict[str, Any]], content):
+                            parts(sub.get("body", []))
+
+        parts(messages[0].get("body", []))
+        return result
+
+    @staticmethod
+    def _is_attachment(part: dict[str, Any]) -> bool:
+        return part.get("content-disposition", "").lower() == "attachment" or bool(
+            part.get("filename")
+        )
+
+    def _part_bytes(
+        self, message_id: str, part_id: int, *, content: bool, offset: int = 0
+    ) -> tuple[int, bytes]:
+        escaped = message_id.replace("\\", "\\\\").replace('"', '\\"')
+        args = [
+            self._bin,
+            "show",
+            "--format=raw",
+            f"--part={part_id}",
+            "--",
+            self._with_excludes(f'id:"{escaped}"'),
+        ]
+        with tempfile.TemporaryFile() as output:
+            try:
+                result = subprocess.run(
+                    args, stdout=output, stderr=subprocess.PIPE, env=self._env, timeout=30
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise NotmuchError(args, -1, "timed out after 30s") from exc
+            if result.returncode:
+                raise NotmuchError(args, result.returncode, result.stderr.decode(errors="replace"))
+            size = output.tell()
+            if content and (offset < 0 or (offset >= size and offset != 0)):
+                raise InvalidAttachmentOffset
+            output.seek(offset if content else 0)
+            return size, output.read(ATTACHMENT_CHUNK_BYTES) if content else b""
+
+    def attachments(self, message_id: str) -> list[Attachment] | None:
+        parts = self._message_parts(message_id)
+        if parts is None:
+            return None
+        attachments: list[Attachment] = []
+        for part in parts:
+            if self._is_attachment(part):
+                size, _ = self._part_bytes(message_id, int(part["id"]), content=False)
+                attachments.append(
+                    Attachment(
+                        attachment_id=part["id"],
+                        filename=part.get("filename"),
+                        mime_type=part.get("content-type", "application/octet-stream"),
+                        size_bytes=size,
+                    )
+                )
+        return attachments
+
+    def attachment(
+        self, message_id: str, attachment_id: int, offset: int = 0
+    ) -> AttachmentContent | None:
+        parts = self._message_parts(message_id)
+        if parts is None:
+            return None
+        part = next(
+            (p for p in parts if p.get("id") == attachment_id and self._is_attachment(p)), None
+        )
+        if part is None:
+            return None
+        size, data = self._part_bytes(message_id, attachment_id, content=True, offset=offset)
+        next_offset = offset + len(data) if offset + len(data) < size else None
+        return AttachmentContent(
+            attachment_id=attachment_id,
+            filename=part.get("filename"),
+            mime_type=part.get("content-type", "application/octet-stream"),
+            size_bytes=size,
+            content_base64=base64.b64encode(data).decode("ascii"),
+            offset=offset,
+            next_offset=next_offset,
+        )
+
+    def message_html(self, message_id: str) -> HtmlMessage | None:
+        parts = self._message_parts(message_id)
+        if parts is None:
+            return None
+        html_parts = [
+            p["content"]
+            for p in parts
+            if p.get("content-type", "").lower() == "text/html"
+            and isinstance(p.get("content"), str)
+            and not self._is_attachment(p)
+        ]
+        return HtmlMessage(message_id=message_id, html_parts=html_parts)
 
     def thread_messages(self, thread_id: str) -> list[Message]:
         """All messages in a thread, oldest first."""

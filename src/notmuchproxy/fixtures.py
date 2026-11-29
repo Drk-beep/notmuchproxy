@@ -102,7 +102,8 @@ def _build_messages() -> list[EmailMessage]:
     )
     newsletter.add_alternative(
         "<html><head><style>p { color: red; }</style></head>"
-        "<body><h1>Shiny things</h1><p>This week we cover <b>three</b> shiny things.</p>"
+        "<body><h1>Shiny things</h1><p>This week we cover <b>three</b> "
+        '<a href="https://example.com/news">shiny things</a>.</p>'
         "</body></html>",
         subtype="html",
     )

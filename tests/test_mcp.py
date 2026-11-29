@@ -51,6 +51,9 @@ def test_tools_list(client: TestClient) -> None:
         "get_thread",
         "get_message",
         "list_tags",
+        "list_attachments",
+        "get_attachment",
+        "get_message_html",
     }
     search = next(t for t in tools if t["name"] == "search_email")
     assert "q" in search["inputSchema"]["properties"]

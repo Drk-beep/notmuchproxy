@@ -5,7 +5,7 @@
 Give an LLM read-only access to your email.
 
 notmuchproxy is a small API server over a [notmuch](https://notmuchmail.org/)
-email archive. It exposes the same four tools two ways:
+email archive. It exposes the same tools two ways:
 
 - an **OpenAPI/REST API** (schema at `/openapi.json`), usable as an
   [Open WebUI tool server](https://docs.openwebui.com/openapi-servers/)
@@ -22,7 +22,15 @@ the worst an over-eager LLM can do is search your email too enthusiastically.
 | `search_email` | `GET /search?q=...` | Search threads with notmuch query syntax (`from:`, `to:`, `subject:`, `tag:`, `date:`, free text) |
 | `get_thread` | `GET /threads/{thread_id}` | Every message in a thread, oldest first, bodies as plain text |
 | `get_message` | `GET /messages/{message_id}` | A single message by Message-ID |
+| `list_attachments` | `GET /messages/{message_id}/attachments` | Attachment MIME part IDs, filenames, types and decoded sizes |
+| `get_attachment` | `GET /messages/{message_id}/attachments/{attachment_id}` | Decoded attachment bytes as Base64; use `next_offset` to retrieve subsequent chunks |
+| `get_message_html` | `GET /messages/{message_id}/html` | Original HTML body parts, including hyperlinks |
 | `list_tags` | `GET /tags` | All tags in the archive |
+
+Attachment chunks contain up to 256 KiB of decoded bytes. The size is the full
+decoded attachment size; concatenate the Base64-decoded chunks in order until
+`next_offset` is null. Attachment IDs identify MIME parts within one message.
+HTML is untrusted email content: return it as data, not executable markup.
 
 Plus an unauthenticated `GET /healthz`. Everything else requires
 `Authorization: Bearer $NOTMUCHPROXY_API_KEY` — including the MCP endpoint.
@@ -213,8 +221,9 @@ CI runs the same mise tasks, then runs the suite again inside the docker image
   truth; [fastmcp](https://gofastmcp.com)'s `FastMCP.from_fastapi()` converts
   the OpenAPI schema into MCP tools at startup and dispatches tool calls to
   the routes in-process.
-- **bodies**: `text/plain` parts are preferred; HTML-only messages get a naive
-  tag-stripped rendering. Attachments are listed by filename but not served.
+- **bodies**: nonempty `text/plain` parts are preferred; HTML-only messages get
+  a naive tag-stripped rendering. Original HTML and attachments are available
+  through separate authenticated tools.
 - **fixtures**: `python -m notmuchproxy.fixtures <dir>` generates a small
   synthetic maildir + notmuch index, used by the tests and `mise run dev`.
 
