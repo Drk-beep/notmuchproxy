@@ -174,7 +174,8 @@ def _parse_message(msg: dict[str, Any], depth: int) -> Message:
     html_parts: list[str] = []
     attachments: list[str] = []
     _walk_body_parts(msg.get("body", []), plain, html_parts, attachments)
-    body = "\n".join(plain).strip() if plain else _strip_html("\n".join(html_parts)).strip()
+    plain_body = "\n".join(plain).strip()
+    body = plain_body if plain_body else _strip_html("\n".join(html_parts)).strip()
     return Message(
         message_id=msg["id"],
         thread_id=msg.get("thread", ""),
