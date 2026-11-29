@@ -24,6 +24,7 @@ the worst an over-eager LLM can do is search your email too enthusiastically.
 | `get_message` | `GET /messages/{message_id}` | A single message by Message-ID |
 | `list_attachments` | `GET /messages/{message_id}/attachments` | Attachment MIME part IDs, filenames, types and decoded sizes |
 | `get_attachment` | `GET /messages/{message_id}/attachments/{attachment_id}` | Decoded attachment bytes as Base64; use `next_offset` to retrieve subsequent chunks |
+| `get_attachment_url` | `GET /messages/{message_id}/attachments/{attachment_id}/url` | Create a temporary download link for an attachment |
 | `get_message_html` | `GET /messages/{message_id}/html` | Original HTML body parts, including hyperlinks |
 | `list_tags` | `GET /tags` | All tags in the archive |
 
@@ -31,6 +32,15 @@ Attachment chunks contain up to 256 KiB of decoded bytes. The size is the full
 decoded attachment size; concatenate the Base64-decoded chunks in order until
 `next_offset` is null. Attachment IDs identify MIME parts within one message.
 HTML is untrusted email content: return it as data, not executable markup.
+
+`get_attachment_url` requires `NOTMUCHPROXY_PUBLIC_URL` to be an HTTPS base URL.
+The returned link contains a secret bearer token scoped to one attachment and
+expires after 10 minutes; anyone possessing it can download that attachment
+until expiry. Treat links as passwords. Links also stop working on server
+restart, and require a single server process. The local uvicorn access log
+omits download requests, but external proxies and services handling the URL
+must also be configured not to log it. Responses prevent caching and use
+`Content-Disposition: attachment` with the original filename and MIME type.
 
 Plus an unauthenticated `GET /healthz`. Everything else requires
 `Authorization: Bearer $NOTMUCHPROXY_API_KEY` — including the MCP endpoint.

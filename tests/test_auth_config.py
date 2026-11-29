@@ -59,3 +59,10 @@ def test_static_key_alone_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_auth_env(monkeypatch)
     monkeypatch.setenv("NOTMUCHPROXY_API_KEY", "key")
     check_auth_config()  # should not raise
+
+
+def test_static_key_with_public_url_is_fine(monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv("NOTMUCHPROXY_API_KEY", "key")
+    monkeypatch.setenv("NOTMUCHPROXY_PUBLIC_URL", "https://example.com")
+    check_auth_config()

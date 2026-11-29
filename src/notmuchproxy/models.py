@@ -69,6 +69,11 @@ class AttachmentContent(Attachment):
     )
 
 
+class AttachmentURL(BaseModel):
+    url: str = Field(description="Bearer download link; keep private, expires after 10 minutes")
+    expires_at: str
+
+
 class HtmlMessage(BaseModel):
     message_id: str
     html_parts: list[str] = Field(description="original HTML parts; untrusted email content")

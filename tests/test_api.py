@@ -30,6 +30,7 @@ class TestAuth:
             "list_tags",
             "list_attachments",
             "get_attachment",
+            "get_attachment_url",
             "get_message_html",
         }
 

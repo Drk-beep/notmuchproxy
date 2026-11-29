@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from datetime import UTC, datetime
 from functools import lru_cache
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from .config import Settings
 from .models import Attachment, AttachmentContent, HtmlMessage, Message, ThreadSummary
@@ -169,9 +169,7 @@ class Notmuch:
             part.get("filename")
         )
 
-    def _part_bytes(
-        self, message_id: str, part_id: int, *, content: bool, offset: int = 0
-    ) -> tuple[int, bytes]:
+    def _open_part(self, message_id: str, part_id: int) -> BinaryIO:
         escaped = message_id.replace("\\", "\\\\").replace('"', '\\"')
         args = [
             self._bin,
@@ -181,20 +179,48 @@ class Notmuch:
             "--",
             self._with_excludes(f'id:"{escaped}"'),
         ]
-        with tempfile.TemporaryFile() as output:
-            try:
-                result = subprocess.run(
-                    args, stdout=output, stderr=subprocess.PIPE, env=self._env, timeout=30
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise NotmuchError(args, -1, "timed out after 30s") from exc
+        output = tempfile.TemporaryFile()  # noqa: SIM115 -- ownership passes to the streaming caller
+        try:
+            result = subprocess.run(
+                args, stdout=output, stderr=subprocess.PIPE, env=self._env, timeout=30
+            )
             if result.returncode:
                 raise NotmuchError(args, result.returncode, result.stderr.decode(errors="replace"))
+            return output
+        except subprocess.TimeoutExpired as exc:
+            output.close()
+            raise NotmuchError(args, -1, "timed out after 30s") from exc
+        except BaseException:
+            output.close()
+            raise
+
+    def _part_bytes(
+        self, message_id: str, part_id: int, *, content: bool, offset: int = 0
+    ) -> tuple[int, bytes]:
+        with self._open_part(message_id, part_id) as output:
             size = output.tell()
             if content and (offset < 0 or (offset >= size and offset != 0)):
                 raise InvalidAttachmentOffset
             output.seek(offset if content else 0)
             return size, output.read(ATTACHMENT_CHUNK_BYTES) if content else b""
+
+    def attachment_part(self, message_id: str, attachment_id: int) -> dict[str, Any] | None:
+        parts = self._message_parts(message_id)
+        if parts is None:
+            return None
+        return next(
+            (p for p in parts if p.get("id") == attachment_id and self._is_attachment(p)), None
+        )
+
+    def attachment_file(
+        self, message_id: str, attachment_id: int
+    ) -> tuple[dict[str, Any], BinaryIO] | None:
+        part = self.attachment_part(message_id, attachment_id)
+        if part is None:
+            return None
+        output = self._open_part(message_id, attachment_id)
+        output.seek(0)
+        return part, output
 
     def attachments(self, message_id: str) -> list[Attachment] | None:
         parts = self._message_parts(message_id)
@@ -217,12 +243,7 @@ class Notmuch:
     def attachment(
         self, message_id: str, attachment_id: int, offset: int = 0
     ) -> AttachmentContent | None:
-        parts = self._message_parts(message_id)
-        if parts is None:
-            return None
-        part = next(
-            (p for p in parts if p.get("id") == attachment_id and self._is_attachment(p)), None
-        )
+        part = self.attachment_part(message_id, attachment_id)
         if part is None:
             return None
         size, data = self._part_bytes(message_id, attachment_id, content=True, offset=offset)

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
             "mutually exclusive with the OIDC settings"
         ),
     )
+    public_url: str | None = Field(default=None, validation_alias="NOTMUCHPROXY_PUBLIC_URL")
     notmuch_database: str | None = Field(
         default=None,
         validation_alias="NOTMUCH_DATABASE",
@@ -67,7 +68,7 @@ def oidc_config() -> OidcConfig | None:
     provider is constructed at import time.
     """
     values = {field: os.environ.get(var, "") for field, var in _OIDC_VARS.items()}
-    if not any(values.values()):
+    if not any(value for key, value in values.items() if key != "public_url"):
         return None
     if missing := [var for field, var in _OIDC_VARS.items() if not values[field]]:
         raise RuntimeError(f"incomplete OIDC config; also set: {', '.join(missing)}")

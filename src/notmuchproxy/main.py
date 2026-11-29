@@ -1,18 +1,23 @@
-from collections.abc import AsyncGenerator
+import logging
+import re
+from collections.abc import AsyncGenerator, Iterator
 from contextlib import asynccontextmanager
 from enum import StrEnum
 from typing import Annotated
+from urllib.parse import quote, urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from . import __version__
 from .auth import require_auth
 from .config import Settings, check_auth_config, cors_origins, get_settings
+from .downloads import RedactDownloadAccess, download_tokens
 from .models import (
     AttachmentContent,
     AttachmentList,
+    AttachmentURL,
     HealthResponse,
     HtmlMessage,
     SearchResponse,
@@ -42,6 +47,9 @@ app = FastAPI(
     ),
     lifespan=_lifespan,
 )
+
+# Download links are bearer credentials; never include them in local access logs.
+logging.getLogger("uvicorn.access").addFilter(RedactDownloadAccess())
 
 # Browser-based clients (e.g. tool servers added in Open WebUI's user settings)
 # call the API directly from the browser and need CORS. The bearer token is the
@@ -227,6 +235,83 @@ def get_attachment(
     if result is None:
         raise HTTPException(status_code=404, detail="message or attachment not found")
     return result
+
+
+@app.get(
+    "/messages/{message_id}/attachments/{attachment_id}/url",
+    operation_id="get_attachment_url",
+    response_model=AttachmentURL,
+    dependencies=[Depends(require_auth)],
+)
+def get_attachment_url(
+    message_id: str,
+    attachment_id: int,
+    nm: NotmuchDep,
+    settings: Annotated[Settings, Depends(get_settings)],
+    response: Response,
+) -> AttachmentURL:
+    """Create a private bearer download link for this attachment, valid for 10 minutes."""
+    base_url = settings.public_url
+    base = urlsplit(base_url or "")
+    if (
+        not base_url
+        or base.scheme != "https"
+        or not base.hostname
+        or base.username
+        or base.password
+        or base.query
+        or base.fragment
+    ):
+        raise HTTPException(status_code=503, detail="HTTPS public URL is not configured")
+    if nm.attachment_part(message_id, attachment_id) is None:
+        raise HTTPException(status_code=404, detail="message or attachment not found")
+    try:
+        token, expires = download_tokens.issue(message_id, attachment_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=429, detail="too many active download links") from exc
+    response.headers["Cache-Control"] = "no-store, private"
+    return AttachmentURL(
+        url=f"{base_url.rstrip('/')}/download/{token}", expires_at=expires.isoformat()
+    )
+
+
+@app.get("/download/{token}", include_in_schema=False)
+def download_attachment(token: str, nm: NotmuchDep) -> StreamingResponse:
+    """The short-lived URL token is the authentication for this download."""
+    grant = download_tokens.resolve(token)
+    if grant is None:
+        raise HTTPException(status_code=404, detail="download unavailable")
+    result = nm.attachment_file(grant.message_id, grant.attachment_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="download unavailable")
+    part, output = result
+    output.seek(0, 2)
+    size = output.tell()
+    output.seek(0)
+    filename = str(part.get("filename") or "attachment").replace("\\", "/").rsplit("/", 1)[-1]
+    filename = "".join(c for c in filename if ord(c) >= 32 and ord(c) != 127) or "attachment"
+    mime = str(part.get("content-type") or "application/octet-stream")
+    if not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+", mime):
+        mime = "application/octet-stream"
+
+    def stream() -> Iterator[bytes]:
+        try:
+            while chunk := output.read(64 * 1024):
+                yield chunk
+        finally:
+            output.close()
+
+    return StreamingResponse(
+        stream(),
+        media_type=mime,
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+            "Content-Length": str(size),
+            "Cache-Control": "no-store, private",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @app.get(
