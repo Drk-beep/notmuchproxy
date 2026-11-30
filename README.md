@@ -107,6 +107,11 @@ validates the upstream Google token, its client audience, the verified-email
 claim, and the account address. Keep the address and OAuth credentials in the
 deployment environment rather than in source control.
 
+Google sign-in requests offline access so the proxy can refresh expired access
+tokens. Existing connections created before this change must be authorized
+again once to obtain a refresh token. Google Workspace session policies or
+revocation can still require a fresh sign-in.
+
 ¹ optional if the host has a notmuch config that already points at the database.
 
 ## Running in production

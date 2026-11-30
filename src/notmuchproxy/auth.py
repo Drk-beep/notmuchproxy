@@ -52,6 +52,7 @@ def _build_mcp_auth() -> "OIDCProxy | None":
             client_secret=cfg.client_secret,
             base_url=cfg.public_url,
             token_verifier=AllowedGoogleAccount(cfg.client_id, email),
+            extra_authorize_params={"access_type": "offline", "prompt": "consent"},
         )
 
     return OIDCProxy(

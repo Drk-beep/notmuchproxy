@@ -33,3 +33,25 @@ def test_allowlist_requires_google_oidc(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("NOTMUCHPROXY_OIDC_CONFIG_URL", raising=False)
     with pytest.raises(RuntimeError):
         google_allowed_email()
+
+
+def test_google_proxy_requests_offline_access() -> None:
+    from notmuchproxy.auth import _build_mcp_auth  # pyright: ignore[reportPrivateUsage]
+    from notmuchproxy.config import OidcConfig
+
+    config = OidcConfig(
+        config_url="https://accounts.google.com/.well-known/openid-configuration",
+        client_id="client",
+        client_secret="secret",
+        public_url="https://example.com",
+    )
+    with (
+        patch("notmuchproxy.auth.oidc_config", return_value=config),
+        patch("notmuchproxy.auth.google_allowed_email", return_value="user@example.com"),
+        patch("fastmcp.server.auth.oidc_proxy.OIDCProxy") as proxy,
+    ):
+        _build_mcp_auth()
+        assert proxy.call_args.kwargs["extra_authorize_params"] == {
+            "access_type": "offline",
+            "prompt": "consent",
+        }
